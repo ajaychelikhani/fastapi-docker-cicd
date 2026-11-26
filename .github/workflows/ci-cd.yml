@@ -36,6 +36,7 @@ jobs:
 
   # Job 2 (CD): SSH into the AWS EC2 instance, pull the new image, and restart the container
   deploy:
+    if: ${{ vars.ENABLE_EC2_DEPLOY == 'true' }}
     needs: build-and-push
     runs-on: ubuntu-latest
     steps:
