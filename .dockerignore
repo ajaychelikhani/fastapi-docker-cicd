@@ -1,0 +1,12 @@
+# Exclude version control, local environments, and secrets from the Docker build context
+.git
+.github
+.venv
+venv
+__pycache__
+*.pyc
+.env
+*.pem
+*.key
+README.md
+LICENSE

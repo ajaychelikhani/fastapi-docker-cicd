@@ -1,0 +1,81 @@
+name: FastAPI Docker CI/CD Pipeline
+
+# Run this workflow automatically on every push to main, or manually from the Actions tab
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  # Job 1 (CI): Build the Docker image from Dockerfile and push it to Docker Hub
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v4
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build Docker image
+        # Tag with both 'latest' (for easy EC2 pulls) and the Git commit SHA (for traceability)
+        run: |
+          docker build \
+            -t "${{ secrets.DOCKERHUB_USERNAME }}/fastapi-docker-cicd:latest" \
+            -t "${{ secrets.DOCKERHUB_USERNAME }}/fastapi-docker-cicd:${{ github.sha }}" \
+            .
+
+      - name: Push Docker image to Docker Hub
+        run: |
+          docker push "${{ secrets.DOCKERHUB_USERNAME }}/fastapi-docker-cicd:latest"
+          docker push "${{ secrets.DOCKERHUB_USERNAME }}/fastapi-docker-cicd:${{ github.sha }}"
+
+  # Job 2 (CD): SSH into the AWS EC2 instance, pull the new image, and restart the container
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy container to AWS EC2 via SSH
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            set -e
+
+            IMAGE="${{ secrets.DOCKERHUB_USERNAME }}/fastapi-docker-cicd:latest"
+
+            # Install Docker automatically on Ubuntu/Debian if this is a brand-new EC2 instance
+            if ! command -v docker >/dev/null 2>&1; then
+              sudo apt-get update
+              sudo apt-get install -y docker.io
+              sudo systemctl enable --now docker
+            fi
+
+            # Log in to Docker Hub securely via stdin, pull the new image, then log out
+            echo "${{ secrets.DOCKERHUB_TOKEN }}" | sudo docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
+            sudo docker pull "$IMAGE"
+            sudo docker logout || true
+
+            # Stop and remove the previous container if it exists (safe on first deploy)
+            sudo docker stop fastapi-app || true
+            sudo docker rm fastapi-app || true
+
+            # Run the updated container in the background, mapping EC2 port 80 -> container port 8000
+            sudo docker run -d \
+              --name fastapi-app \
+              --restart unless-stopped \
+              -p 80:8000 \
+              "$IMAGE"
+
+            # Clean up old dangling images to prevent the EC2 disk from filling up
+            sudo docker image prune -f
+
+            # Quick smoke test on the EC2 host to verify the app is responding
+            sleep 2
+            curl -fsS http://localhost:80/health

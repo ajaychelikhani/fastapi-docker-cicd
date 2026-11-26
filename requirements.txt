@@ -1,0 +1,5 @@
+# Core web framework for building APIs with automatic OpenAPI docs (/docs)
+fastapi==0.115.12
+
+# ASGI server used to run FastAPI in production mode
+uvicorn==0.34.2
